@@ -1,0 +1,42 @@
+name: Validar assinatura Android
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/validar-assinatura.yml'
+permissions:
+  contents: read
+jobs:
+  validar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verificar certificado e senhas
+        shell: bash
+        env:
+          CHATBOX_KEYSTORE_BASE64: ${{ secrets.CHATBOX_KEYSTORE_BASE64 }}
+          CHATBOX_STORE_PASSWORD: ${{ secrets.CHATBOX_STORE_PASSWORD }}
+          CHATBOX_KEY_ALIAS: ${{ secrets.CHATBOX_KEY_ALIAS }}
+          CHATBOX_KEY_PASSWORD: ${{ secrets.CHATBOX_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in CHATBOX_KEYSTORE_BASE64 CHATBOX_STORE_PASSWORD CHATBOX_KEY_ALIAS CHATBOX_KEY_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Secret ausente: $name"
+              exit 1
+            fi
+          done
+          umask 077
+          dir="$(mktemp -d)"
+          trap 'rm -rf "$dir"' EXIT
+          printf '%s' "$CHATBOX_KEYSTORE_BASE64" | base64 --decode > "$dir/signing.keystore"
+          printf 'Chat Box signing test\n' > "$dir/test.txt"
+          jar --create --file "$dir/test.jar" -C "$dir" test.txt
+          jarsigner -keystore "$dir/signing.keystore" -storepass:env CHATBOX_STORE_PASSWORD -keypass:env CHATBOX_KEY_PASSWORD "$dir/test.jar" "$CHATBOX_KEY_ALIAS" > "$dir/sign.log" 2>&1 || { echo "::error::Certificado, alias ou senha inválidos"; exit 1; }
+          jarsigner -verify "$dir/test.jar" > "$dir/verify.log" 2>&1 || { echo "::error::Falha ao verificar assinatura"; exit 1; }
+          grep -q 'jar verified' "$dir/verify.log" || { echo "::error::Assinatura não confirmada"; exit 1; }
+          echo "Assinatura validada com sucesso."
