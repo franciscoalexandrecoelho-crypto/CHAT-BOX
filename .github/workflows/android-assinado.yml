@@ -1,0 +1,63 @@
+name: Compilar APK assinado (teste)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/android-assinado.yml']
+permissions:
+  contents: read
+jobs:
+  assinar:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Preparar SDK Android
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:?SDK Android ausente}"
+          if [[ ! -f "$sdk/platforms/android-35/android.jar" || ! -x "$sdk/build-tools/35.0.0/apksigner" ]]; then
+            "$sdk/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+          fi
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Compilar protótipo Android
+        run: gradle --no-daemon :app:assembleRelease
+      - name: Assinar e validar APK
+        shell: bash
+        env:
+          CHATBOX_KEYSTORE_BASE64: ${{ secrets.CHATBOX_KEYSTORE_BASE64 }}
+          CHATBOX_STORE_PASSWORD: ${{ secrets.CHATBOX_STORE_PASSWORD }}
+          CHATBOX_KEY_ALIAS: ${{ secrets.CHATBOX_KEY_ALIAS }}
+          CHATBOX_KEY_PASSWORD: ${{ secrets.CHATBOX_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          for var in CHATBOX_KEYSTORE_BASE64 CHATBOX_STORE_PASSWORD CHATBOX_KEY_ALIAS CHATBOX_KEY_PASSWORD; do
+            if [[ -z "${!var:-}" ]]; then
+              echo "::error::Secret ausente: $var"
+              exit 1
+            fi
+          done
+          keyfile="$(mktemp)"
+          aligned="$(mktemp --suffix=.apk)"
+          trap 'rm -f "$keyfile" "$aligned"' EXIT
+          printf '%s' "$CHATBOX_KEYSTORE_BASE64" | base64 --decode > "$keyfile"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          mkdir -p dist
+          "$tools/zipalign" -f -P 16 4 app/build/outputs/apk/release/app-release-unsigned.apk "$aligned"
+          "$tools/apksigner" sign --ks "$keyfile" --ks-key-alias "$CHATBOX_KEY_ALIAS" --ks-pass env:CHATBOX_STORE_PASSWORD --key-pass env:CHATBOX_KEY_PASSWORD --out dist/chat-box-assinado.apk "$aligned"
+          "$tools/apksigner" verify --verbose dist/chat-box-assinado.apk
+          (cd dist && sha256sum chat-box-assinado.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chat-box-assinado-teste
+          path: |
+            dist/chat-box-assinado.apk
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
