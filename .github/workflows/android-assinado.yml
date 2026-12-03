@@ -44,6 +44,10 @@ jobs:
               exit 1
             fi
           done
+          # Remove accidental line breaks introduced when copying GitHub Secrets.
+          CHATBOX_STORE_PASSWORD="$(printf '%s' "$CHATBOX_STORE_PASSWORD" | tr -d '\r\n')"
+          CHATBOX_KEY_ALIAS="$(printf '%s' "$CHATBOX_KEY_ALIAS" | tr -d '\r\n')"
+          CHATBOX_KEY_PASSWORD="$(printf '%s' "$CHATBOX_KEY_PASSWORD" | tr -d '\r\n')"
           keyfile="$(mktemp)"
           aligned="$(mktemp --suffix=.apk)"
           trap 'rm -f "$keyfile" "$aligned"' EXIT
