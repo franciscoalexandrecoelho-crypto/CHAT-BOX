@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['.github/workflows/android-assinado.yml']
+    paths: ['app/**', 'build.gradle', 'settings.gradle', '.github/workflows/android-assinado.yml']
 permissions:
   contents: read
 jobs:
