@@ -73,6 +73,7 @@ public class MainActivity extends Activity {
         finally { spec.clearPassword(); }
     }
     private void login() {
+        onHome=false;
         signedIn=false;
         boolean first=!prefs.contains("hash");
         screen("Chat Box");
@@ -91,17 +92,47 @@ public class MainActivity extends Activity {
                 signedIn=true; home();
             } catch(Exception e) {toast("Não foi possível autenticar neste aparelho.");}
         });
-        label("Login compartilhado, biometria e recuperação de senha ainda não estão habilitados.");
+        if(!first && prefs.getBoolean("biometric",false)) button("Entrar com biometria",()->authenticateBiometric(()->{signedIn=true;home();}));
+        label("Login compartilhado e recuperação de senha ainda não estão habilitados.");
     }
     private void home() {
+        onHome=true;
         if(!signedIn){login();return;}
         screen(prefs.getString("company","Chat Box"));
         label("Conversas       Contatos");
-        label("Nenhuma conversa sincronizada. Integração WhatsApp ainda pendente.");
+        label("Mensagens recebidas por notificações do WhatsApp");
+        if(!hasNotificationAccess()) {
+            button("Autorizar leitura de notificações",this::notificationAccess);
+        }
+        showReceived();
+        button("Atualizar conversas",this::home);
         button("Configurações",this::settings);
         button("Testar comunicação com a API",()->check("status"));
         button("Verificar atualização",()->check("versao"));
         button("Sair",this::login);
+    }
+    private boolean hasNotificationAccess(){
+        android.app.NotificationManager manager=getSystemService(android.app.NotificationManager.class);
+        if(android.os.Build.VERSION.SDK_INT>=27)return manager.isNotificationListenerAccessGranted(new android.content.ComponentName(this,WhatsAppNotifications.class));
+        String enabled=android.provider.Settings.Secure.getString(getContentResolver(),"enabled_notification_listeners");
+        return enabled!=null&&enabled.contains(getPackageName()+"/");
+    }
+    private void notificationAccess(){
+        new android.app.AlertDialog.Builder(this).setTitle("Receber notificações do WhatsApp")
+            .setMessage("O Android concede acesso amplo às notificações. O Chat Box filtrará apenas mensagens dos dois WhatsApps ativados, guardando-as neste aparelho. Não importa mensagens antigas nem mensagens enviadas por você.")
+            .setNegativeButton("Cancelar",null).setPositiveButton("Autorizar",(d,w)->startActivity(new android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))).show();
+    }
+    private void showReceived(){
+        try{
+            org.json.JSONArray rows=new org.json.JSONArray(prefs.getString("received_messages","[]"));
+            if(rows.length()==0){label("Nenhuma mensagem nova capturada. Ative o WhatsApp desejado nos ajustes e permita notificações.");return;}
+            for(int i=rows.length()-1;i>=0;i--){
+                JSONObject row=rows.getJSONObject(i);
+                TextView t=label(row.optString("sender")+" • "+row.optString("channel")+"\n"+row.optString("text"));
+                t.setPadding(dp(12),dp(12),dp(12),dp(12));
+                t.setBackground(rounded(prefs.getBoolean("dark",false)?0xff222a28:0xffe6f3ed,12));
+            }
+        }catch(Exception e){label("Não foi possível ler as mensagens locais.");}
     }
     private android.graphics.drawable.GradientDrawable rounded(int color,int radius) {
         android.graphics.drawable.GradientDrawable d=new android.graphics.drawable.GradientDrawable();
@@ -121,7 +152,7 @@ public class MainActivity extends Activity {
     private LinearLayout item(String icon,String title,String subtitle) {
         LinearLayout row=new LinearLayout(this);row.setGravity(android.view.Gravity.CENTER_VERTICAL);
         row.setPadding(0,dp(12),0,dp(12));
-        TextView symbol=txt(icon,22,0xff4f91f7,true);
+        TextView symbol=txt(icon,22,0xff26a69a,true);
         row.addView(symbol,new LinearLayout.LayoutParams(dp(38),-2));
         LinearLayout words=new LinearLayout(this);words.setOrientation(LinearLayout.VERTICAL);
         words.addView(txt(title,17,fg,true));TextView sub=txt(subtitle,13,muted,false);
@@ -160,7 +191,7 @@ public class MainActivity extends Activity {
     private void whatsapp(String title,String prefix) {
         String key=prefix+"_number";
         action("☎",title,number(key),()->editSetting(title,key,"+55 DDD número",true));
-        toggle("●","Ativar / desativar","Preferência local • integração ainda não conectada",prefix+"_enabled",!prefs.getString(key,"").isEmpty());
+        toggle("●","Ativar / desativar","Captura local de novas notificações",prefix+"_enabled",!prefs.getString(key,"").isEmpty());
     }
     private void themePicker() {
         String[] modes={"Tema do celular","Claro","Escuro"};
@@ -189,30 +220,63 @@ public class MainActivity extends Activity {
                 }catch(Exception e){toast("Não foi possível alterar o acesso.");}
             }).show();
     }
+    private void authenticateBiometric(Runnable success) {
+        if(android.os.Build.VERSION.SDK_INT<28){toast("Biometria requer Android 9 ou superior.");return;}
+        if(android.os.Build.VERSION.SDK_INT>=30){
+            android.hardware.biometrics.BiometricManager manager=getSystemService(android.hardware.biometrics.BiometricManager.class);
+            int status=manager.canAuthenticate(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG);
+            if(status!=android.hardware.biometrics.BiometricManager.BIOMETRIC_SUCCESS){
+                new android.app.AlertDialog.Builder(this).setTitle("Cadastrar biometria no Android")
+                    .setMessage("Cadastre uma digital nas configurações de segurança do celular e volte para ativar o acesso.")
+                    .setNegativeButton("Cancelar",null).setPositiveButton("Abrir configurações",(d,w)->{
+                        try{android.content.Intent intent=new android.content.Intent(android.provider.Settings.ACTION_BIOMETRIC_ENROLL);
+                        intent.putExtra(android.provider.Settings.EXTRA_BIOMETRIC_AUTHENTICATORS_ALLOWED,android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG);startActivity(intent);}
+                        catch(Exception e){startActivity(new android.content.Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS));}
+                    }).show();return;
+            }
+        }
+        try{
+            android.hardware.biometrics.BiometricPrompt.Builder builder=new android.hardware.biometrics.BiometricPrompt.Builder(this)
+                .setTitle("Chat Box").setSubtitle("Confirme sua biometria").setNegativeButton("Cancelar",getMainExecutor(),(d,w)->{});
+            if(android.os.Build.VERSION.SDK_INT>=30)builder.setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG);
+            builder.build().authenticate(new android.os.CancellationSignal(),getMainExecutor(),new android.hardware.biometrics.BiometricPrompt.AuthenticationCallback(){
+                @Override public void onAuthenticationSucceeded(android.hardware.biometrics.BiometricPrompt.AuthenticationResult r){if(!isFinishing())success.run();}
+                @Override public void onAuthenticationError(int error,CharSequence message){toast(message.toString());}
+            });
+        }catch(Exception e){toast("Biometria indisponível neste aparelho.");}
+    }
     private void settings() {
+        onHome=false;
         if(!signedIn){login();return;}
         boolean dark=prefs.getBoolean("dark",false);
-        bg=dark?0xff0b1321:0xfff2f5f9;panel=dark?0xff131e2e:Color.WHITE;
-        fg=dark?0xfff2f5fb:0xff172333;muted=dark?0xffa0afc1:0xff58687b;
-        getWindow().setStatusBarColor(bg);getWindow().setNavigationBarColor(bg);
-        getWindow().getDecorView().setSystemUiVisibility(dark?0:android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR|android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        bg=dark?0xff171b1b:0xfff2f5f2;panel=dark?0xff222a28:Color.WHITE;
+        fg=dark?0xfff2f5f3:0xff172323;muted=dark?0xffa9bbb5:0xff586b64;
+        getWindow().setStatusBarColor(green);getWindow().setNavigationBarColor(green);
+        getWindow().getDecorView().setSystemUiVisibility(0);
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);root.setBackgroundColor(bg);
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);
         page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(16),dp(18),dp(16),dp(16));
         scroll.addView(page);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
         TextView title=txt("Configurações",28,fg,true);title.setPadding(0,0,0,dp(18));page.addView(title);
-        group("");item("▦","Aplicativo","Versão 0.2.0 (2)");
-        Button update=new Button(this);update.setAllCaps(false);update.setText("↻  Verificar atualização");update.setTextColor(0xff081729);
-        update.setBackground(rounded(0xff4c8ef7,24));section.addView(update,new LinearLayout.LayoutParams(-1,dp(46)));
+        group("");item("▦","Aplicativo","Versão 0.3.0 (3)");
+        Button update=new Button(this);update.setAllCaps(false);update.setText("↻  Verificar atualização");update.setTextColor(Color.WHITE);
+        update.setBackground(rounded(0xff075e54,24));section.addView(update,new LinearLayout.LayoutParams(-1,dp(46)));
         update.setOnClickListener(v->check("versao"));
         group("WhatsApp");
         whatsapp("WhatsApp normal","personal");whatsapp("WhatsApp Business","business");
+        action("↻","Permissão de notificações",hasNotificationAccess()?"Autorizada":"Necessária para receber mensagens",this::notificationAccess);
         group("Respostas automáticas");
         toggle("↪","Redirecionamento automático","Preferência local • envio ainda indisponível","auto_enabled",true);
         action("✉","Mensagem automática",prefs.getString("auto_message","Configurar mensagem de atendimento"),()->editSetting("Mensagem automática","auto_message","Olá! Entre em contato com nossa empresa.",false));
         action("☎","Número para atendimento",number("business_number"),()->editSetting("Número da empresa","business_number","+55 DDD número",true));
         group("Segurança e acesso");
-        action("⚿","Acesso por digital","Ainda não implementado",()->toast("Biometria ainda não disponível nesta versão."));
+        LinearLayout bioRow=item("⚿","Acesso por digital", "Usar biometria cadastrada no Android");
+        Switch bio=new Switch(this);bio.setChecked(prefs.getBoolean("biometric",false));bioRow.addView(bio);
+        bio.setOnClickListener(v->{
+            if(!bio.isChecked()){prefs.edit().putBoolean("biometric",false).apply();return;}
+            bio.setChecked(false);
+            authenticateBiometric(()->{prefs.edit().putBoolean("biometric",true).apply();bio.setChecked(true);toast("Acesso biométrico ativado.");});
+        });
         action("◉","Reconhecimento facial","Ainda não implementado",()->toast("Reconhecimento facial ainda não disponível."));
         action("◷","Tempo para bloquear","Ainda não implementado",()->toast("Bloqueio automático ainda não disponível."));
         action("⚙","Alterar usuário e senha","Acesso local",this::changeCredentials);
@@ -225,10 +289,10 @@ public class MainActivity extends Activity {
         action("▧","Foto da empresa","Ainda não implementada",()->toast("Cadastro de foto ainda não disponível."));
         group("Funcionários");
         action("♟","Gerenciar funcionários","Cadastro compartilhado ainda pendente",()->toast("Integração de funcionários ainda não disponível."));
-        group("");action("ⓘ","Sobre","Versão 0.2.0 • protótipo Android",()->new android.app.AlertDialog.Builder(this).setTitle("Chat Box 0.2.0").setMessage("Configurações locais. Integração real com WhatsApp e banco de dados compartilhado ainda pendentes.").setPositiveButton("OK",null).show());
+        group("");action("ⓘ","Sobre","Versão 0.3.0 • protótipo Android",()->new android.app.AlertDialog.Builder(this).setTitle("Chat Box 0.3.0").setMessage("Captura local de notificações. Envio, sincronização completa e banco de dados compartilhado ainda pendentes.").setPositiveButton("OK",null).show());
         action("↻","Testar comunicação","Consultar status do Apps Script",()->check("status"));
         LinearLayout nav=new LinearLayout(this);nav.setGravity(android.view.Gravity.CENTER);nav.setBackgroundColor(panel);
-        TextView chat=txt("▣  Conversas",15,muted,true),settings=txt("⚙  Ajustes",15,0xff4f91f7,true);
+        TextView chat=txt("▣  Conversas",15,muted,true),settings=txt("⚙  Ajustes",15,0xff26a69a,true);
         for(TextView t:new TextView[]{chat,settings}){t.setGravity(android.view.Gravity.CENTER);nav.addView(t,new LinearLayout.LayoutParams(0,dp(58),1));}
         chat.setOnClickListener(v->home());settings.setOnClickListener(v->settings());root.addView(nav);
     }
@@ -252,5 +316,12 @@ public class MainActivity extends Activity {
             finally{if(conn!=null)conn.disconnect();}
         }).start();
     }
+    private final android.content.SharedPreferences.OnSharedPreferenceChangeListener messageListener=(p,k)->{
+        if("received_messages".equals(k)&&signedIn&&onHome)runOnUiThread(()->{if(signedIn&&onHome)home();});
+    };
+    private boolean onHome;
+    @Override protected void onStart(){super.onStart();prefs.registerOnSharedPreferenceChangeListener(messageListener);}
+    @Override protected void onStop(){prefs.unregisterOnSharedPreferenceChangeListener(messageListener);super.onStop();}
+    @Override protected void onResume(){super.onResume();if(signedIn&&onHome)home();}
     @Override public void onBackPressed(){if(signedIn)home();else super.onBackPressed();}
 }
