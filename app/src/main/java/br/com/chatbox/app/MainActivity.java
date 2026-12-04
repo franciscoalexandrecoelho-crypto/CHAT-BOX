@@ -23,7 +23,6 @@ public class MainActivity extends Activity {
     private SharedPreferences prefs;
     private LinearLayout page;
     private boolean signedIn;
-    private boolean onHome;
     private int fg, bg, green = Color.rgb(7,94,84);
     private int panel, muted;
     private LinearLayout section;
@@ -317,6 +316,7 @@ public class MainActivity extends Activity {
             finally{if(conn!=null)conn.disconnect();}
         }).start();
     }
+    private boolean onHome;
     private final android.content.SharedPreferences.OnSharedPreferenceChangeListener messageListener=(p,k)->{
         if("received_messages".equals(k)&&signedIn&&onHome)runOnUiThread(()->{if(signedIn&&onHome)home();});
     };
