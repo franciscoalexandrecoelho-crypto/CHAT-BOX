@@ -107,6 +107,7 @@ public class MainActivity extends Activity {
         }
         showReceived();
         button("Atualizar conversas",this::home);
+        button("Diagnóstico de mensagens",this::messageDiagnostics);
         button("Abrir WhatsApp para enviar",this::openChat);
         button("Configurações",this::settings);
         button("Testar comunicação com a API",()->check("status"));
@@ -124,6 +125,28 @@ public class MainActivity extends Activity {
                 intent.setPackage(i==0?"com.whatsapp":"com.whatsapp.w4b");
                 try{startActivity(intent);}catch(Exception e){toast("WhatsApp selecionado indisponível.");}
             }).setNegativeButton("Cancelar",null).show();
+    }
+    private String eventTime(String key){
+        long value=prefs.getLong(key,0);
+        return value==0?"Nenhum registro":java.text.DateFormat.getDateTimeInstance().format(new java.util.Date(value));
+    }
+    private void messageDiagnostics(){
+        boolean allowed=hasNotificationAccess();
+        String info="Permissão Android: "+(allowed?"Autorizada":"Não autorizada")
+            +"\nServiço: "+(allowed&&prefs.getBoolean("listener_connected",false)?"Conectado (último estado registrado)":"Não confirmado")
+            +"\nWhatsApp normal: "+(prefs.getBoolean("personal_enabled",false)?"Ativado":"Desativado")
+            +"\nWhatsApp Business: "+(prefs.getBoolean("business_enabled",false)?"Ativado":"Desativado")
+            +"\nÚltima conexão: "+eventTime("listener_connected_at")
+            +"\nÚltima notificação: "+eventTime("last_whatsapp_notification")
+            +"\nÚltima mensagem salva: "+eventTime("last_message_saved")
+            +"\n"+prefs.getString("listener_error","");
+        new android.app.AlertDialog.Builder(this).setTitle("Diagnóstico de mensagens").setMessage(info)
+            .setPositiveButton("OK",null).setNeutralButton("Permissões",(d,w)->notificationAccess())
+            .setNegativeButton("Reconectar",(d,w)->{
+                if(!hasNotificationAccess()){notificationAccess();return;}
+                android.service.notification.NotificationListenerService.requestRebind(new android.content.ComponentName(this,WhatsAppNotifications.class));
+                toast("Reconexão solicitada ao Android.");
+            }).show();
     }
     private boolean hasNotificationAccess(){
         android.app.NotificationManager manager=getSystemService(android.app.NotificationManager.class);
@@ -311,13 +334,14 @@ public class MainActivity extends Activity {
         scroll.addView(page);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
         TextView title=txt("Configurações",28,fg,true);title.setPadding(0,0,0,dp(18));page.addView(title);
         displayPhoto();
-        group("");item("▦","Aplicativo","Versão 0.4.0 (4)");
+        group("");item("▦","Aplicativo","Versão 0.5.0 (5)");
         Button update=new Button(this);update.setAllCaps(false);update.setText("↻  Verificar atualização");update.setTextColor(Color.WHITE);
         update.setBackground(rounded(0xff075e54,24));section.addView(update,new LinearLayout.LayoutParams(-1,dp(46)));
         update.setOnClickListener(v->check("versao"));
         group("WhatsApp");
         whatsapp("WhatsApp normal","personal");whatsapp("WhatsApp Business","business");
         action("↻","Permissão de notificações",hasNotificationAccess()?"Autorizada":"Necessária para receber mensagens",this::notificationAccess);
+        action("ⓘ","Diagnóstico de mensagens","Verificar serviço e últimas mensagens",this::messageDiagnostics);
         group("Respostas automáticas");
         toggle("↪","Redirecionamento automático","Preferência local • envio ainda indisponível","auto_enabled",true);
         action("✉","Mensagem automática",prefs.getString("auto_message","Configurar mensagem de atendimento"),()->editSetting("Mensagem automática","auto_message","Olá! Entre em contato com nossa empresa.",false));
@@ -342,7 +366,7 @@ public class MainActivity extends Activity {
         action("▧","Foto da empresa",new File(getFilesDir(),"company.jpg").exists()?"Alterar foto":"Escolher foto",this::choosePhoto);
         group("Funcionários");
         action("♟","Gerenciar funcionários","Cadastro compartilhado ainda pendente",()->toast("Integração de funcionários ainda não disponível."));
-        group("");action("ⓘ","Sobre","Versão 0.4.0 • protótipo Android",()->new android.app.AlertDialog.Builder(this).setTitle("Chat Box 0.4.0").setMessage("Captura local de notificações. Envio, sincronização completa e banco de dados compartilhado ainda pendentes.").setPositiveButton("OK",null).show());
+        group("");action("ⓘ","Sobre","Versão 0.5.0 • protótipo Android",()->new android.app.AlertDialog.Builder(this).setTitle("Chat Box 0.5.0").setMessage("Captura local de notificações. Envio, sincronização completa e banco de dados compartilhado ainda pendentes.").setPositiveButton("OK",null).show());
         action("↻","Testar comunicação","Consultar status do Apps Script",()->check("status"));
         LinearLayout nav=new LinearLayout(this);nav.setGravity(android.view.Gravity.CENTER);nav.setBackgroundColor(panel);
         TextView chat=txt("▣  Conversas",15,muted,true),settings=txt("⚙  Ajustes",15,0xff26a69a,true);
