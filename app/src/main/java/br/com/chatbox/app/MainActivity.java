@@ -99,6 +99,7 @@ public class MainActivity extends Activity {
         onHome=true;
         if(!signedIn){login();return;}
         screen(prefs.getString("company","Chat Box"));
+        displayPhoto();
         label("Conversas       Contatos");
         label("Mensagens recebidas por notificações do WhatsApp");
         if(!hasNotificationAccess()) {
@@ -106,10 +107,23 @@ public class MainActivity extends Activity {
         }
         showReceived();
         button("Atualizar conversas",this::home);
+        button("Abrir WhatsApp para enviar",this::openChat);
         button("Configurações",this::settings);
         button("Testar comunicação com a API",()->check("status"));
         button("Verificar atualização",()->check("versao"));
         button("Sair",this::login);
+    }
+    private void openChat(){
+        EditText number=new EditText(this);number.setInputType(InputType.TYPE_CLASS_PHONE);number.setHint("DDD e número do destinatário");
+        new android.app.AlertDialog.Builder(this).setTitle("Abrir conversa no WhatsApp").setView(number)
+            .setItems(new String[]{"WhatsApp normal","WhatsApp Business"},(d,i)->{
+                String n=number.getText().toString().replaceAll("[^0-9]","");
+                if(n.length()==10||n.length()==11)n="55"+n;
+                if(!n.matches("[0-9]{10,15}")){toast("Número inválido.");return;}
+                android.content.Intent intent=new android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse("https://wa.me/"+n));
+                intent.setPackage(i==0?"com.whatsapp":"com.whatsapp.w4b");
+                try{startActivity(intent);}catch(Exception e){toast("WhatsApp selecionado indisponível.");}
+            }).setNegativeButton("Cancelar",null).show();
     }
     private boolean hasNotificationAccess(){
         android.app.NotificationManager manager=getSystemService(android.app.NotificationManager.class);
@@ -119,7 +133,8 @@ public class MainActivity extends Activity {
     }
     private void notificationAccess(){
         new android.app.AlertDialog.Builder(this).setTitle("Receber notificações do WhatsApp")
-            .setMessage("O Android concede acesso amplo às notificações. O Chat Box filtrará apenas mensagens dos dois WhatsApps ativados, guardando-as neste aparelho. Não importa mensagens antigas nem mensagens enviadas por você.")
+            .setMessage("O Android concede acesso amplo às notificações. O Chat Box filtrará apenas mensagens dos dois WhatsApps ativados, guardando-as neste aparelho. Não importa mensagens antigas nem mensagens enviadas por você. Se a chave estiver bloqueada, abra Informações do app e procure Permitir configurações restritas no menu do Android.")
+            .setNeutralButton("Informações do app",(d,w)->startActivity(new android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,android.net.Uri.parse("package:"+getPackageName()))))
             .setNegativeButton("Cancelar",null).setPositiveButton("Autorizar",(d,w)->startActivity(new android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))).show();
     }
     private void showReceived(){
@@ -245,6 +260,43 @@ public class MainActivity extends Activity {
             });
         }catch(Exception e){toast("Biometria indisponível neste aparelho.");}
     }
+    private long backgroundAt=-1;
+    private final int[] lockSeconds={0,30,60,300};
+    private final String[] lockNames={"Imediatamente","30 segundos","1 minuto","5 minutos"};
+    private String lockLabel(){return lockNames[Math.max(0,Math.min(3,prefs.getInt("lock_choice",2)))];}
+    private void chooseLock(){
+        new android.app.AlertDialog.Builder(this).setTitle("Tempo para bloquear")
+            .setSingleChoiceItems(lockNames,prefs.getInt("lock_choice",2),(d,i)->{prefs.edit().putInt("lock_choice",i).apply();d.dismiss();settings();})
+            .setNegativeButton("Cancelar",null).show();
+    }
+    private void choosePhoto(){
+        android.content.Intent intent=new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT);
+        intent.setType("image/*");intent.addCategory(android.content.Intent.CATEGORY_OPENABLE);
+        try{startActivityForResult(intent,71);}catch(Exception e){toast("Seletor de fotos indisponível.");}
+    }
+    private void displayPhoto(){
+        File file=new File(getFilesDir(),"company.jpg");if(!file.exists())return;
+        android.graphics.Bitmap bitmap=android.graphics.BitmapFactory.decodeFile(file.getPath());
+        if(bitmap==null)return;
+        ImageView photo=new ImageView(this);photo.setImageBitmap(bitmap);photo.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(72),dp(72));lp.gravity=android.view.Gravity.CENTER;page.addView(photo,lp);
+    }
+    @Override protected void onActivityResult(int request,int result,android.content.Intent data){
+        super.onActivityResult(request,result,data);
+        if(request!=71||result!=RESULT_OK||data==null||data.getData()==null||!signedIn)return;
+        try{
+            android.graphics.BitmapFactory.Options bounds=new android.graphics.BitmapFactory.Options();bounds.inJustDecodeBounds=true;
+            try(InputStream in=getContentResolver().openInputStream(data.getData())){android.graphics.BitmapFactory.decodeStream(in,null,bounds);}
+            if(bounds.outWidth<=0||bounds.outHeight<=0)throw new IOException();
+            android.graphics.BitmapFactory.Options opts=new android.graphics.BitmapFactory.Options();opts.inSampleSize=1;
+            while(Math.max(bounds.outWidth,bounds.outHeight)/opts.inSampleSize>1024)opts.inSampleSize*=2;
+            android.graphics.Bitmap image;
+            try(InputStream in=getContentResolver().openInputStream(data.getData())){image=android.graphics.BitmapFactory.decodeStream(in,null,opts);}
+            if(image==null)throw new IOException();
+            try(FileOutputStream out=openFileOutput("company.jpg",MODE_PRIVATE)){if(!image.compress(android.graphics.Bitmap.CompressFormat.JPEG,85,out))throw new IOException();}
+            toast("Foto salva neste aparelho.");settings();
+        }catch(Exception e){toast("Não foi possível salvar a foto.");}
+    }
     private void settings() {
         onHome=false;
         if(!signedIn){login();return;}
@@ -258,7 +310,8 @@ public class MainActivity extends Activity {
         page=new LinearLayout(this);page.setOrientation(LinearLayout.VERTICAL);page.setPadding(dp(16),dp(18),dp(16),dp(16));
         scroll.addView(page);root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));setContentView(root);
         TextView title=txt("Configurações",28,fg,true);title.setPadding(0,0,0,dp(18));page.addView(title);
-        group("");item("▦","Aplicativo","Versão 0.3.0 (3)");
+        displayPhoto();
+        group("");item("▦","Aplicativo","Versão 0.4.0 (4)");
         Button update=new Button(this);update.setAllCaps(false);update.setText("↻  Verificar atualização");update.setTextColor(Color.WHITE);
         update.setBackground(rounded(0xff075e54,24));section.addView(update,new LinearLayout.LayoutParams(-1,dp(46)));
         update.setOnClickListener(v->check("versao"));
@@ -277,8 +330,8 @@ public class MainActivity extends Activity {
             bio.setChecked(false);
             authenticateBiometric(()->{prefs.edit().putBoolean("biometric",true).apply();bio.setChecked(true);toast("Acesso biométrico ativado.");});
         });
-        action("◉","Reconhecimento facial","Ainda não implementado",()->toast("Reconhecimento facial ainda não disponível."));
-        action("◷","Tempo para bloquear","Ainda não implementado",()->toast("Bloqueio automático ainda não disponível."));
+        action("◉","Biometria facial","Disponibilidade definida pelo Android",()->new android.app.AlertDialog.Builder(this).setTitle("Biometria facial").setMessage("O Android seleciona a modalidade biométrica compatível. O Chat Box não consegue selecionar somente o rosto.").setPositiveButton("Configurar no Android",(d,w)->startActivity(new android.content.Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS))).setNegativeButton("Voltar",null).show());
+        action("◷","Tempo para bloquear",lockLabel(),this::chooseLock);
         action("⚙","Alterar usuário e senha","Acesso local",this::changeCredentials);
         action("↪","Sair da conta","Encerra a sessão deste aparelho",this::login);
         group("Aparência");
@@ -286,10 +339,10 @@ public class MainActivity extends Activity {
         action("◐","Tema do aplicativo",themes[prefs.getInt("theme",dark?2:1)],this::themePicker);
         group("Empresa");
         action("▣","Nome da empresa",prefs.getString("company","Chat Box"),()->editSetting("Nome da empresa","company","Chat Box",false));
-        action("▧","Foto da empresa","Ainda não implementada",()->toast("Cadastro de foto ainda não disponível."));
+        action("▧","Foto da empresa",new File(getFilesDir(),"company.jpg").exists()?"Alterar foto":"Escolher foto",this::choosePhoto);
         group("Funcionários");
         action("♟","Gerenciar funcionários","Cadastro compartilhado ainda pendente",()->toast("Integração de funcionários ainda não disponível."));
-        group("");action("ⓘ","Sobre","Versão 0.3.0 • protótipo Android",()->new android.app.AlertDialog.Builder(this).setTitle("Chat Box 0.3.0").setMessage("Captura local de notificações. Envio, sincronização completa e banco de dados compartilhado ainda pendentes.").setPositiveButton("OK",null).show());
+        group("");action("ⓘ","Sobre","Versão 0.4.0 • protótipo Android",()->new android.app.AlertDialog.Builder(this).setTitle("Chat Box 0.4.0").setMessage("Captura local de notificações. Envio, sincronização completa e banco de dados compartilhado ainda pendentes.").setPositiveButton("OK",null).show());
         action("↻","Testar comunicação","Consultar status do Apps Script",()->check("status"));
         LinearLayout nav=new LinearLayout(this);nav.setGravity(android.view.Gravity.CENTER);nav.setBackgroundColor(panel);
         TextView chat=txt("▣  Conversas",15,muted,true),settings=txt("⚙  Ajustes",15,0xff26a69a,true);
@@ -321,7 +374,7 @@ public class MainActivity extends Activity {
         if("received_messages".equals(k)&&signedIn&&onHome)runOnUiThread(()->{if(signedIn&&onHome)home();});
     };
     @Override protected void onStart(){super.onStart();prefs.registerOnSharedPreferenceChangeListener(messageListener);}
-    @Override protected void onStop(){prefs.unregisterOnSharedPreferenceChangeListener(messageListener);super.onStop();}
-    @Override protected void onResume(){super.onResume();if(signedIn&&onHome)home();}
+    @Override protected void onStop(){backgroundAt=android.os.SystemClock.elapsedRealtime();prefs.unregisterOnSharedPreferenceChangeListener(messageListener);super.onStop();}
+    @Override protected void onResume(){super.onResume();long elapsed=backgroundAt<0?0:android.os.SystemClock.elapsedRealtime()-backgroundAt;boolean lock=backgroundAt>=0&&elapsed>=1000L*lockSeconds[Math.max(0,Math.min(3,prefs.getInt("lock_choice",2)))];backgroundAt=-1;if(signedIn&&lock){login();return;}if(signedIn&&onHome)home();else if(signedIn)settings();}
     @Override public void onBackPressed(){if(signedIn)home();else super.onBackPressed();}
 }
