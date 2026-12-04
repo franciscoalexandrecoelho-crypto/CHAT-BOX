@@ -23,18 +23,27 @@ public class WhatsAppNotifications extends NotificationListenerService {
         Bundle b=n.extras;
         if(b==null)return;
         try {
-            Notification.MessagingStyle style=Notification.MessagingStyle.extractMessagingStyleFromNotification(n);
             CharSequence title=b.getCharSequence(Notification.EXTRA_TITLE);
-            if(style!=null&&!style.getMessages().isEmpty()){
-                for(Notification.MessagingStyle.Message m:style.getMessages()){
-                    CharSequence sender=m.getSender();
-                    if(sender==null||m.getText()==null)continue;
+            android.os.Parcelable[] raw=b.getParcelableArray(Notification.EXTRA_MESSAGES);
+            if(raw!=null&&raw.length>0){
+                boolean captured=false;
+                CharSequence conversation=b.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE);
+                for(android.os.Parcelable entry:raw){
+                    if(!(entry instanceof Bundle))continue;
+                    Bundle msg=(Bundle)entry;
+                    CharSequence body=msg.getCharSequence("text");
+                    CharSequence sender=msg.getCharSequence("sender");
+                    if(android.os.Build.VERSION.SDK_INT>=28){
+                        android.app.Person person=msg.getParcelable("sender_person");
+                        if(person!=null&&person.getName()!=null)sender=person.getName();
+                    }
+                    if(sender==null||body==null||body.length()==0)continue;
                     String name=sender.toString();
-                    CharSequence conversation=style.getConversationTitle();
-                    if(conversation!=null&&!conversation.toString().isEmpty())name=conversation+" • "+name;
-                    save(p,prefix,sbn.getKey(),name,m.getText().toString(),m.getTimestamp());
+                    if(conversation!=null&&conversation.length()>0)name=conversation+" • "+name;
+                    save(p,prefix,sbn.getKey(),name,body.toString(),msg.getLong("time",sbn.getPostTime()));
+                    captured=true;
                 }
-                return;
+                if(captured)return;
             }
             if(!Notification.CATEGORY_MESSAGE.equals(n.category)&&!b.containsKey(Notification.EXTRA_CONVERSATION_TITLE))return;
             CharSequence body=b.getCharSequence(Notification.EXTRA_TEXT);
